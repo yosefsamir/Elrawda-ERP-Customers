@@ -22,6 +22,7 @@ type Props = {
   onSelectRow?: (row: ItemPerformanceRow) => void;
   onSelectGroup?: (row: DisplayPerformanceRow) => void;
   onInspectProduct?: (target: ProductCardTarget) => void;
+  resetToken?: number;
 };
 
 function matchesStatus(r: DisplayPerformanceRow, status: StatusFilter): boolean {
@@ -62,6 +63,7 @@ export function ItemPerformanceTable({
   onSelectRow,
   onSelectGroup,
   onInspectProduct,
+  resetToken = 0,
 }: Props) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortBy, setSortBy] = useState<SortOption>("netSold-desc");
@@ -71,6 +73,13 @@ export function ItemPerformanceTable({
   const [fallbackPrices, setFallbackPrices] = useState<Record<string, number | null>>({});
   const loadedPricesRef = useRef<Record<string, number | null>>({});
   const inFlightPricesRef = useRef<Map<string, AbortController>>(new Map());
+
+  useEffect(() => {
+    if (resetToken <= 0) return;
+    setStatusFilter("all");
+    setSearch("");
+    setVisibleLimit(PAGE_SIZE);
+  }, [resetToken]);
 
   const groupedRows = useMemo(
     () => groupItemPerformanceRows(rows, groupBy, groupByBranch),

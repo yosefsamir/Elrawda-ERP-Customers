@@ -1,278 +1,161 @@
 import sql from "mssql";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { z } from "zod";
 import { mapReportCatalog, reportCatalogSql } from "../../../packages/erp/report-catalog.js";
 import type { InventorySnapshot } from "../../../packages/erp/inventory-performance.js";
 
+/**
+ * Fast read-only inventory report SQL for live reports.
+ * - Uses READ UNCOMMITTED to avoid blocking on active POS / branch invoice writes.
+ * - Filters every movement source by [@baseline, @until) directly inside SQL Server
+ *   instead of transferring pre-baseline history across the network and discarding it in Node.
+ * - Skips the 11 full-history coverage scans and 14 unused omitted-table COUNT_BIG scans
+ *   while preserving the exact 6-recordset InventorySnapshot shape.
+ */
 export const inventoryReportSql = `SET NOCOUNT ON;
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SET LOCK_TIMEOUT 15000;
-DECLARE @program bigint=9, @until datetime='20261028';
 
-SELECT 'gard' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.gard d LEFT JOIN dbo.invo_gard h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'ward' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.ward d LEFT JOIN dbo.invo_w h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'sadr' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.sadr d LEFT JOIN dbo.invo_s h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'return_s' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.return_s d LEFT JOIN dbo.invo_return_s h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'return_w' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.return_w d LEFT JOIN dbo.invo_return_w h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'sarf_s' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.sarf_s d LEFT JOIN dbo.invo_sarf_s h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'sarf_w' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.sarf_w d LEFT JOIN dbo.invo_sarf_w h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'trans' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.trans d LEFT JOIN dbo.invo_trans h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'transstorbranch' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.transstorbranch d LEFT JOIN dbo.invo_transstorbranch h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'manf' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.manf d LEFT JOIN dbo.invo_manf h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program
-UNION ALL
-SELECT 'costitemsmanf' source,COUNT_BIG(*) all_lines,CONVERT(varchar(23),@until,121) export_until,
- SUM(CASE WHEN h.idno_s IS NULL THEN 1 ELSE 0 END) missing_headers,
- SUM(CASE WHEN d.deleted=0 AND h.deleted=0 THEN 1 ELSE 0 END) active_lines,
- SUM(CASE WHEN d.deleted IS NULL OR h.deleted IS NULL THEN 1 ELSE 0 END) null_deletion_flags
-FROM dbo.costitemsmanf d LEFT JOIN dbo.invo_manf h
- ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
-WHERE d.idprogramitems=@program;
+SELECT v.source, CAST(0 AS bigint) all_lines, CONVERT(varchar(23),@until,121) export_until,
+ 0 missing_headers, 0 active_lines, 0 null_deletion_flags
+FROM (VALUES
+ ('gard'),('ward'),('sadr'),('return_s'),('return_w'),
+ ('sarf_s'),('sarf_w'),('trans'),('transstorbranch'),('manf'),('costitemsmanf')
+) v(source);
 
 SELECT 'gard' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idgard line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.gard d JOIN dbo.invo_gard h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'ward' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idward line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.ward d JOIN dbo.invo_w h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'sadr' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idsadr line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.sadr d JOIN dbo.invo_s h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'return_s' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idreturn_s line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.return_s d JOIN dbo.invo_return_s h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'return_w' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idreturn_w line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.return_w d JOIN dbo.invo_return_w h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'sarf_s' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idsarf_s line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,h.famana consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,h.famana consignment_flag
 FROM dbo.sarf_s d JOIN dbo.invo_sarf_s h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'sarf_w' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idsarf_w line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,h.famana consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,h.famana consignment_flag
 FROM dbo.sarf_w d JOIN dbo.invo_sarf_w h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'trans' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idtrans line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  d.idbranch destination_branch,d.idstortrans destination_store,
- d.iddettrans destination_product,d.fquntitytrans destination_quantity,
- h.ftranssanftosanf changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ d.iddettrans destination_product,h.ftranssanftosanf changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.trans d JOIN dbo.invo_trans h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'transstorbranch' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idtransstorbranch line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  d.idbranchtrans destination_branch,d.idstortrans destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.transstorbranch d JOIN dbo.invo_transstorbranch h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fdate>=@baseline AND h.fdate<@until
 UNION ALL
 SELECT 'manf' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.idmanf line_id,
- d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,d.fbouns bonus,
  CONVERT(varchar(23),h.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,NULL component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ NULL component_direction,NULL consignment_flag
 FROM dbo.manf d JOIN dbo.invo_manf h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND h.fdate<@until
+ AND h.fcoststepsdateclosed IS NOT NULL
+ AND h.fcoststepsdateclosed>=@baseline AND h.fcoststepsdateclosed<@until
 UNION ALL
 SELECT 'costitemsmanf' source,d.idprogramitems,d.idbranch,d.idstor,d.idno_s,d.id line_id,
- d.iddet,d.idunit,d.fquntity quantity,0 bonus,d.fbkg quantity_hint,
- d.fbkgun2 unit_factor2,d.fbkgun3 unit_factor3,
+ d.iddet,d.idunit,d.fquntity quantity,0 bonus,
  CONVERT(varchar(23),d.fdate,121) movement_date,
- CONVERT(varchar(23),h.fdate,121) header_date,
- CONVERT(varchar(23),d.dateentry,121) entry_date,
  CONVERT(varchar(23),h.fcoststepsdateclosed,121) manufacturing_closed_date,
  NULL destination_branch,NULL destination_store,
- NULL destination_product,NULL destination_quantity,
- NULL changes_product,d.faddorminus component_direction,NULL consignment_flag,
- d.firstked detail_firstked,h.firstked header_firstked
+ NULL destination_product,NULL changes_product,
+ d.faddorminus component_direction,NULL consignment_flag
 FROM dbo.costitemsmanf d JOIN dbo.invo_manf h
  ON h.idprogramitems=d.idprogramitems AND h.idbranch=d.idbranch AND h.idno_s=d.idno_s
 WHERE d.idprogramitems=@program AND d.deleted=0 AND h.deleted=0
- AND d.fdate<@until;
+ AND d.fdate>=@baseline AND d.fdate<@until;
 
 SELECT d.iddet,f.ffarz code,n.fname section,c.fcolor classification,s.fsize size,
  k.fkind item_type,d.fservice service_item,u.price
@@ -295,33 +178,7 @@ WHERE b.idprogramitems=@program;
 
 SELECT idbranch,idstor,fstor store_name FROM dbo.stor WHERE idprogramitems=@program;
 
-SELECT 'itemssadr' source,COUNT_BIG(*) all_lines FROM dbo.itemssadr WHERE idprogramitems=@program
-UNION ALL
-SELECT 'itemssarf_w' source,COUNT_BIG(*) all_lines FROM dbo.itemssarf_w WHERE idprogramitems=@program
-UNION ALL
-SELECT 'restsadr' source,COUNT_BIG(*) all_lines FROM dbo.restsadr WHERE idprogramitems=@program
-UNION ALL
-SELECT 'restitemssadr' source,COUNT_BIG(*) all_lines FROM dbo.restitemssadr WHERE idprogramitems=@program
-UNION ALL
-SELECT 'manfforms' source,COUNT_BIG(*) all_lines FROM dbo.manfforms WHERE idprogramitems=@program
-UNION ALL
-SELECT 'costitemsward' source,COUNT_BIG(*) all_lines FROM dbo.costitemsward WHERE idprogramitems=@program
-UNION ALL
-SELECT 'costitemstrans' source,COUNT_BIG(*) all_lines FROM dbo.costitemstrans WHERE idprogramitems=@program
-UNION ALL
-SELECT 'costitemssarf_w' source,COUNT_BIG(*) all_lines FROM dbo.costitemssarf_w WHERE idprogramitems=@program
-UNION ALL
-SELECT 'costitemsmanfforms',COUNT_BIG(*) FROM dbo.costitemsmanfforms WHERE idprogramitems=@program
-UNION ALL
-SELECT 'devcostitem',COUNT_BIG(*) FROM dbo.devcostitem WHERE idprogramitems=@program
-UNION ALL
-SELECT 'mainitem',COUNT_BIG(*) FROM dbo.mainitem WHERE idprogramitems=@program
-UNION ALL
-SELECT 'restshow',COUNT_BIG(*) FROM dbo.restshow WHERE idprogramitems=@program
-UNION ALL
-SELECT 'show_s',COUNT_BIG(*) FROM dbo.show_s WHERE idprogramitems=@program
-UNION ALL
-SELECT 'show_w',COUNT_BIG(*) FROM dbo.show_w WHERE idprogramitems=@program;`;
+SELECT TOP (0) CAST('' AS varchar(30)) source, CAST(0 AS bigint) all_lines;`;
 
 export const reportSqlConfigSchema = z.object({
   server: z.string().min(1).max(200),
@@ -342,30 +199,129 @@ export async function readReportSqlConfig(configPath: string): Promise<ReportSql
   return reportSqlConfigSchema.parse(JSON.parse(raw));
 }
 
-function createPool(config: ReportSqlConfig, appName: string) {
-  return new sql.ConnectionPool({
+const sharedPools = new Map<string, { fingerprint: string; ready: Promise<sql.ConnectionPool> }>();
+
+function configFingerprint(config: ReportSqlConfig): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        config.server,
+        config.port ?? null,
+        config.instance,
+        config.database,
+        config.user,
+        config.password,
+        config.encrypt,
+        config.trustServerCertificate,
+      ]),
+    )
+    .digest("hex");
+}
+
+async function getSharedPool(config: ReportSqlConfig): Promise<sql.ConnectionPool> {
+  const fingerprint = configFingerprint(config);
+  const existing = sharedPools.get(fingerprint);
+  if (existing) {
+    try {
+      const pool = await existing.ready;
+      if (pool.connected) return pool;
+    } catch {
+      // Evict failed pool and recreate
+    }
+    if (sharedPools.get(fingerprint) === existing) {
+      sharedPools.delete(fingerprint);
+    }
+  }
+
+  // Close any superseded pools from previous SQL configurations so idle resources are freed immediately
+  for (const [key, entry] of sharedPools.entries()) {
+    if (key !== fingerprint) {
+      sharedPools.delete(key);
+      void entry.ready.then(p => p.close()).catch(() => {});
+    }
+  }
+
+  const connection = new sql.ConnectionPool({
     server: config.server,
     port: config.port,
     database: config.database,
     user: config.user,
     password: config.password,
-    connectionTimeout: 8000,
-    requestTimeout: 120000,
-    pool: { max: 1, min: 0, idleTimeoutMillis: 1000 },
+    connectionTimeout: 10_000,
+    requestTimeout: 60_000,
+    pool: { max: 2, min: 0, idleTimeoutMillis: 30_000 },
     options: {
       instanceName: config.instance || undefined,
       encrypt: config.encrypt,
       trustServerCertificate: config.trustServerCertificate ?? true,
-      appName,
+      appName: "Reports Read Only",
     },
   });
+
+  connection.on("error", () => {
+    if (sharedPools.get(fingerprint)?.ready === ready) {
+      sharedPools.delete(fingerprint);
+    }
+    void connection.close().catch(() => {});
+  });
+
+  const ready = connection.connect();
+  sharedPools.set(fingerprint, { fingerprint, ready });
+  try {
+    return await ready;
+  } catch (err) {
+    if (sharedPools.get(fingerprint)?.ready === ready) {
+      sharedPools.delete(fingerprint);
+    }
+    await connection.close().catch(() => {});
+    throw err;
+  }
 }
 
-export async function loadReportCatalogFromSql(config: ReportSqlConfig) {
-  const pool = createPool(config, "Reports Catalog Read Only");
+export async function closeReportSqlPools(): Promise<void> {
+  const entries = [...sharedPools.values()];
+  sharedPools.clear();
+  await Promise.allSettled(
+    entries.map(async entry => {
+      const pool = await entry.ready;
+      await pool.close();
+    }),
+  );
+}
+
+function parseSqlDateString(ymd: string, label: string): string {
+  const compact = ymd.replace(/-/g, "");
+  if (!/^\d{8}$/.test(compact)) throw new Error(`Invalid ${label} date`);
+  return compact;
+}
+
+function evictBrokenPool(config: ReportSqlConfig, err: unknown) {
+  const code = String((err as { code?: string })?.code ?? "");
+  if (/ESOCKET|ECONNCLOSED|ECONNRESET|ENOTOPEN|ETIMEOUT|ELOGIN/i.test(code)) {
+    const fingerprint = configFingerprint(config);
+    const entry = sharedPools.get(fingerprint);
+    if (entry) {
+      sharedPools.delete(fingerprint);
+      void entry.ready.then(p => p.close()).catch(() => {});
+    }
+  }
+}
+
+export async function loadReportCatalogFromSql(config: ReportSqlConfig, signal?: AbortSignal) {
+  const pool = await getSharedPool(config);
+  const request = pool.request();
+  const onAbort = () => {
+    try {
+      request.cancel();
+    } catch {
+      // Ignore cancel errors
+    }
+  };
+  if (signal?.aborted) throw new Error("Request aborted");
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    await pool.connect();
-    const result = await pool.request().input("program", sql.Int, config.programId).query(reportCatalogSql);
+    const queryText = `SET NOCOUNT ON; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SET LOCK_TIMEOUT 15000;\n${reportCatalogSql}`;
+    const result = await request.input("program", sql.Int, config.programId).query(queryText);
     const sets = result.recordsets as sql.IRecordSet<Record<string, unknown>>[];
     const catalog = mapReportCatalog(sets[0], sets[1]);
     return {
@@ -375,30 +331,39 @@ export async function loadReportCatalogFromSql(config: ReportSqlConfig) {
         readAt: new Date().toISOString(),
       },
     };
+  } catch (err) {
+    evictBrokenPool(config, err);
+    throw err;
   } finally {
-    await pool.close();
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 
 export async function loadInventoryFromSql(
   config: ReportSqlConfig,
-  root: string,
+  _root: string,
   untilDateExclusive: string,
+  baselineDate = "2026-08-01",
+  signal?: AbortSignal,
 ): Promise<InventorySnapshot> {
-  const yyyymmdd = untilDateExclusive.replace(/-/g, "");
-  if (!/^\d{8}$/.test(yyyymmdd)) throw new Error("Invalid until date");
+  const untilYmd = parseSqlDateString(untilDateExclusive, "until");
+  const baselineYmd = parseSqlDateString(baselineDate, "baseline");
 
-  const sqlPath = resolve(root, "scripts/inspect_inventory_reports.sql");
-  const inspectSqlText = existsSync(sqlPath) ? await readFile(sqlPath, "utf8") : inventoryReportSql;
-  const batch = inspectSqlText.replace(
-    /DECLARE\s+@program\s+bigint=\d+,\s*@until\s+datetime='\d{8}';/i,
-    `DECLARE @program bigint=${config.programId}, @until datetime='${yyyymmdd}';`,
-  );
+  const pool = await getSharedPool(config);
+  const request = pool.request();
+  const onAbort = () => {
+    try {
+      request.cancel();
+    } catch {
+      // Ignore cancel errors
+    }
+  };
+  if (signal?.aborted) throw new Error("Request aborted");
+  signal?.addEventListener("abort", onAbort, { once: true });
 
-  const pool = createPool(config, "Reports Inventory Read Only");
   try {
-    await pool.connect();
-    const result = await pool.request().query(batch);
+    const batch = `DECLARE @program bigint=${config.programId}, @baseline datetime='${baselineYmd}', @until datetime='${untilYmd}';\n${inventoryReportSql}`;
+    const result = await request.query(batch);
     const recordsets = result.recordsets as unknown as InventorySnapshot["recordsets"];
     if (!Array.isArray(recordsets) || recordsets.length < 6) {
       throw new Error("Unexpected SQL recordsets returned for inventory report");
@@ -408,7 +373,10 @@ export async function loadInventoryFromSql(
       checkedAt: new Date().toISOString(),
       recordsets,
     };
+  } catch (err) {
+    evictBrokenPool(config, err);
+    throw err;
   } finally {
-    await pool.close();
+    signal?.removeEventListener("abort", onAbort);
   }
 }

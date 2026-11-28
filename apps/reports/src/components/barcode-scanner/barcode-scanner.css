@@ -1,0 +1,621 @@
+.rf-barcode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.rf-barcode-btn:hover:not(:disabled) {
+  background: #fde68a;
+  color: #78350f;
+}
+
+.rf-barcode-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.rf-barcode-btn.is-icon-only {
+  width: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.rf-scan-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.rf-scan-banner.is-found {
+  background: #fffbeb;
+  border: 1px solid #f5d061;
+  color: #5b3b06;
+}
+
+.rf-scan-banner.is-error {
+  background: #fdf1f1;
+  border: 1px solid #eabcbc;
+  color: #9c2b2b;
+}
+
+.rf-scan-banner-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rf-scan-banner-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(25, 25, 24, 0.08);
+  font-family: Arial, sans-serif;
+  font-weight: 700;
+  direction: ltr;
+}
+
+.rf-scan-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Native modal dialog for barcode scanning */
+.rf-scanner-dialog {
+  border: 0;
+  border-radius: 16px;
+  padding: 0;
+  background: #18181b;
+  color: #f4f4f5;
+  max-width: 440px;
+  width: calc(100vw - 24px);
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.rf-scanner-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.rf-scanner-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.rf-scanner-body {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 20px;
+  gap: 14px;
+  direction: rtl;
+}
+
+.rf-scanner-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rf-scanner-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.rf-scanner-title > svg {
+  color: #fbbf24;
+  flex-shrink: 0;
+}
+
+.rf-scanner-title h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.rf-scanner-title p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: #a1a1aa;
+}
+
+.rf-scanner-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: #27272a;
+  color: #a1a1aa;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rf-scanner-close:hover {
+  background: #3f3f46;
+  color: #fff;
+}
+
+.rf-scanner-box-wrapper {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 360px;
+  background: #09090b;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #27272a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rf-scanner-preview {
+  width: 100%;
+  height: 100%;
+}
+
+.rf-scanner-preview video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+}
+
+.rf-scanner-preview img,
+.rf-scanner-preview #qr-shaded-region {
+  display: none !important;
+}
+
+.rf-scanner-target-reticle {
+  position: absolute;
+  inset: 22% 8%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
+}
+
+.rf-scanner-laser-line {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  height: 2px;
+  background: #fbbf24;
+  box-shadow: 0 0 10px #fbbf24, 0 0 3px #fff;
+  animation: rf-scan-laser 2s infinite ease-in-out;
+}
+
+@keyframes rf-scan-laser {
+  0% {
+    top: 8%;
+    opacity: 0.7;
+  }
+  50% {
+    top: 92%;
+    opacity: 1;
+  }
+  100% {
+    top: 8%;
+    opacity: 0.7;
+  }
+}
+
+.rf-reticle-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: #fbbf24;
+  border-style: solid;
+}
+
+.rf-reticle-corner.tr {
+  top: -2px;
+  right: -2px;
+  border-width: 3px 3px 0 0;
+  border-top-right-radius: 6px;
+}
+
+.rf-reticle-corner.tl {
+  top: -2px;
+  left: -2px;
+  border-width: 3px 0 0 3px;
+  border-top-left-radius: 6px;
+}
+
+.rf-reticle-corner.br {
+  bottom: -2px;
+  right: -2px;
+  border-width: 0 3px 3px 0;
+  border-bottom-right-radius: 6px;
+}
+
+.rf-reticle-corner.bl {
+  bottom: -2px;
+  left: -2px;
+  border-width: 0 0 3px 3px;
+  border-bottom-left-radius: 6px;
+}
+
+.rf-scanner-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+}
+
+.rf-scanner-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: #27272a;
+  color: #f4f4f5;
+  cursor: pointer;
+  border: 1px solid #3f3f46;
+  transition: background-color 0.18s ease, color 0.18s ease;
+  flex: 1;
+}
+
+.rf-scanner-action-btn:hover {
+  background: #3f3f46;
+}
+
+.rf-scanner-action-btn.is-active {
+  background: #fbbf24;
+  color: #18181b;
+  border-color: #f59e0b;
+}
+
+.rf-scanner-action-btn.is-file {
+  position: relative;
+  overflow: hidden;
+}
+
+.rf-scanner-action-btn.is-file input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.rf-scanner-error-box {
+  text-align: center;
+  padding: 18px 16px;
+  background: #27272a;
+  border-radius: 12px;
+  border: 1px solid #3f3f46;
+}
+
+.rf-scanner-error-box h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.rf-scanner-error-box p {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #d4d4d8;
+}
+
+.rf-scanner-inline-error {
+  background: #451a1a;
+  border: 1px solid #7f1d1d;
+  color: #fca5a5;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.rf-scanner-snap-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 12px 22px;
+  background: #fbbf24;
+  color: #18181b;
+  font-weight: 700;
+  border-radius: 8px;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background-color 0.18s ease;
+  box-shadow: 0 3px 10px rgba(251, 191, 36, 0.25);
+}
+
+.rf-scanner-snap-btn:hover {
+  background: #f59e0b;
+}
+
+.rf-scanner-snap-btn input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.rf-scanner-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.rf-scanner-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 11px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #3f3f46;
+  color: #f4f4f5;
+  border: 1px solid #52525b;
+  transition: background-color 0.18s ease;
+}
+
+.rf-scanner-retry-btn:hover {
+  background: #52525b;
+}
+
+.rf-scanner-captured-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+
+.rf-scanner-captured-preview {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rf-scanner-captured-loading {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(3px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #fbbf24;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 16px;
+  text-align: center;
+}
+
+.rf-scanner-camera-hint {
+  margin-top: 10px;
+  background: #1e1e22;
+  border: 1px dashed #3f3f46;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  color: #a1a1aa;
+  text-align: right;
+}
+
+.rf-scanner-camera-hint summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #fbbf24;
+  list-style: none;
+}
+
+.rf-scanner-camera-hint summary::-webkit-details-marker {
+  display: none;
+}
+
+.rf-camera-hint-box {
+  margin-top: 8px;
+  line-height: 1.7;
+  color: #d4d4d8;
+}
+
+.rf-camera-hint-box ol {
+  margin: 6px 0 0;
+  padding-right: 20px;
+}
+
+.rf-camera-hint-box code {
+  background: #27272a;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #fef08a;
+  font-family: monospace;
+  font-size: 11px;
+}
+
+.rf-spin {
+  animation: rf-spin 1s linear infinite;
+}
+
+@keyframes rf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Floating action stack (bottom-left): barcode + filter FABs at identical size */
+.rf-fab-stack {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom, 18px));
+  left: max(16px, env(safe-area-inset-left, 16px));
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  direction: ltr;
+}
+
+.rf-fab-scan-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  direction: ltr;
+}
+
+.rf-fab-scan-btn {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #1d201a;
+  color: #ffc400;
+  border: 1.5px solid rgba(255, 196, 0, 0.72);
+  box-shadow: 0 8px 20px rgba(20, 24, 16, 0.28);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+}
+
+.rf-fab-scan-btn svg {
+  position: relative;
+  z-index: 2;
+}
+
+.rf-fab-scan-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffc400;
+  color: #191918;
+  border: 2px solid #1d201a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+}
+
+.rf-fab-scan-tooltip {
+  pointer-events: none;
+  background: #1d201a;
+  color: #fffef9;
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  transform: translateX(-6px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  direction: rtl;
+}
+
+@media (hover: hover) {
+  .rf-fab-scan-btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 24px rgba(20, 24, 16, 0.34);
+  }
+  .rf-fab-scan-wrap:hover .rf-fab-scan-tooltip,
+  .rf-fab-scan-btn:focus-visible + .rf-fab-scan-tooltip {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.rf-fab-scan-btn:focus-visible {
+  outline: 2.5px solid #ffc400;
+  outline-offset: 3px;
+}
+
+.rf-fab-scan-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rf-scanner-laser-line,
+  .rf-spin {
+    animation: none;
+  }
+  .rf-fab-scan-btn,
+  .rf-fab-scan-tooltip {
+    transition: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .rf-scanner-dialog {
+    width: calc(100vw - 16px);
+    border-radius: 14px;
+  }
+  .rf-scanner-body {
+    padding: 16px 14px 18px;
+    gap: 12px;
+  }
+  .rf-scanner-box-wrapper {
+    aspect-ratio: 4 / 3;
+    max-height: 300px;
+  }
+  .rf-scanner-target-reticle {
+    inset: 20% 7%;
+  }
+  .rf-fab-stack {
+    bottom: max(16px, env(safe-area-inset-bottom, 16px));
+    left: max(14px, env(safe-area-inset-left, 14px));
+    gap: 10px;
+  }
+  .rf-fab-scan-btn {
+    width: 48px;
+    height: 48px;
+  }
+  .rf-fab-scan-badge {
+    width: 19px;
+    height: 19px;
+  }
+  .rf-fab-scan-tooltip {
+    display: none;
+  }
+}

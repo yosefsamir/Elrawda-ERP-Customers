@@ -1,4 +1,5 @@
 import type { CatalogNode, LocationOption } from "../../components/catalog-filter/model";
+import type { SavedFilterPreset } from "../../components/catalog-filter/presets";
 
 export type CatalogResponse = {
   nodes: CatalogNode[];
@@ -143,12 +144,59 @@ export type SessionState = {
   displayName?: string | null;
 };
 
+export class RequestTimeoutError extends Error {
+  constructor(message = "استغرق الخادم وقتًا أطول من المتوقع؛ حاول تضييق الفلاتر أو أعد المحاولة.") {
+    super(message);
+    this.name = "RequestTimeoutError";
+  }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut && !externalSignal?.aborted) {
+      throw new RequestTimeoutError();
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
 export async function fetchSession(signal?: AbortSignal): Promise<SessionState> {
-  const response = await fetch("/api/reports/session", {
+  const response = await fetchWithTimeout(
+    "/api/reports/session",
+    {
+      cache: "no-store",
+      credentials: "include",
+    },
+    15_000,
     signal,
-    cache: "no-store",
-    credentials: "include",
-  });
+  );
   if (!response.ok) {
     throw new Error("تعذر التحقق من الجلسة.");
   }
@@ -190,11 +238,15 @@ export async function logoutReports(): Promise<void> {
 }
 
 export async function fetchFilterOptions(signal?: AbortSignal): Promise<CatalogResponse> {
-  const response = await fetch("/api/reports/filter-options", {
+  const response = await fetchWithTimeout(
+    "/api/reports/filter-options",
+    {
+      cache: "no-store",
+      credentials: "include",
+    },
+    25_000,
     signal,
-    cache: "no-store",
-    credentials: "include",
-  });
+  );
   if (response.status === 401 || response.status === 403) {
     throw new UnauthorizedError("انتهت الجلسة أو ليست لديك صلاحية الوصول للتقارير.");
   }
@@ -205,19 +257,26 @@ export async function fetchFilterOptions(signal?: AbortSignal): Promise<CatalogR
 }
 
 async function postReportApi<T>(url: string, payload: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-emoji-request": "1",
+  const response = await fetchWithTimeout(
+    url,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-emoji-request": "1",
+      },
+      credentials: "include",
+      body: JSON.stringify(payload),
+      cache: "no-store",
     },
-    credentials: "include",
-    body: JSON.stringify(payload),
+    45_000,
     signal,
-    cache: "no-store",
-  });
+  );
   if (response.status === 401 || response.status === 403) {
     throw new UnauthorizedError("انتهت الجلسة أو ليست لديك صلاحية الوصول للتقارير.");
+  }
+  if (response.status === 429) {
+    throw new Error("طلبات كثيرة في نفس الوقت؛ انتظر بضع ثوانٍ ثم أعد المحاولة.");
   }
   if (!response.ok) {
     let message = "تعذر تشغيل التقرير. أعد المحاولة.";
@@ -275,11 +334,15 @@ export async function fetchProductCard(
   signal?: AbortSignal,
 ): Promise<ProductCardResponse> {
   const qs = code ? `?code=${encodeURIComponent(code)}` : "";
-  const response = await fetch(`/api/reports/products/${encodeURIComponent(productId)}${qs}`, {
+  const response = await fetchWithTimeout(
+    `/api/reports/products/${encodeURIComponent(productId)}${qs}`,
+    {
+      cache: "no-store",
+      credentials: "include",
+    },
+    15_000,
     signal,
-    cache: "no-store",
-    credentials: "include",
-  });
+  );
   if (response.status === 401 || response.status === 403) {
     throw new UnauthorizedError("انتهت الجلسة أو ليست لديك صلاحية الوصول للتقارير.");
   }
@@ -287,4 +350,79 @@ export async function fetchProductCard(
     throw new Error("تعذر تحميل بطاقة الصنف.");
   }
   return (await response.json()) as ProductCardResponse;
+}
+
+export async function fetchSavedPresetsApi(signal?: AbortSignal): Promise<SavedFilterPreset[]> {
+  const response = await fetchWithTimeout(
+    "/api/reports/presets",
+    {
+      cache: "no-store",
+      credentials: "include",
+    },
+    15_000,
+    signal,
+  );
+  if (response.status === 401 || response.status === 403) {
+    throw new UnauthorizedError("انتهت الجلسة أو ليست لديك صلاحية الوصول للتقارير.");
+  }
+  if (!response.ok) {
+    throw new Error("تعذر تحميل الفلاتر المحفوظة من قاعدة البيانات.");
+  }
+  const data = (await response.json()) as { presets?: SavedFilterPreset[] };
+  return Array.isArray(data.presets) ? data.presets : [];
+}
+
+export async function savePresetApi(preset: SavedFilterPreset): Promise<SavedFilterPreset[]> {
+  const response = await fetchWithTimeout(
+    "/api/reports/presets",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-emoji-request": "1",
+      },
+      credentials: "include",
+      cache: "no-store",
+      body: JSON.stringify(preset),
+    },
+    15_000,
+  );
+  if (response.status === 401 || response.status === 403) {
+    throw new UnauthorizedError("انتهت الجلسة أو ليست لديك صلاحية الوصول للتقارير.");
+  }
+  if (!response.ok) {
+    let message = "تعذر حفظ الفلتر في قاعدة البيانات.";
+    try {
+      const err = (await response.json()) as { error?: string };
+      if (err.error) message = err.error;
+    } catch {
+      // Ignore parse error
+    }
+    throw new Error(message);
+  }
+  const data = (await response.json()) as { presets?: SavedFilterPreset[] };
+  return Array.isArray(data.presets) ? data.presets : [];
+}
+
+export async function deletePresetApi(presetId: string): Promise<SavedFilterPreset[]> {
+  const response = await fetchWithTimeout(
+    `/api/reports/presets/${encodeURIComponent(presetId)}`,
+    {
+      method: "DELETE",
+      headers: {
+        "x-emoji-request": "1",
+      },
+      credentials: "include",
+      cache: "no-store",
+    },
+    15_000,
+  );
+  if (response.status === 401 || response.status === 403) {
+    throw new UnauthorizedError("انتهت الجلسة أو ليست لديك صلاحية الوصول للتقارير.");
+  }
+  if (!response.ok) {
+    throw new Error("تعذر حذف الفلتر من قاعدة البيانات.");
+  }
+  const data = (await response.json()) as { presets?: SavedFilterPreset[] };
+  return Array.isArray(data.presets) ? data.presets : [];
 }

@@ -31,7 +31,6 @@ export function MultiSelect({ label, labelAction, allLabel, options, value, onCh
   const closeMenuRef = useRef(closeMenu);
   closeMenuRef.current = closeMenu;
   useEffect(() => { const listener = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) closeMenuRef.current(); }; document.addEventListener("pointerdown", listener); return () => document.removeEventListener("pointerdown", listener); }, []);
-  useEffect(() => { if (open) search.current?.focus(); }, [open]);
   function toggle(key: string) {
     const base = new Set(chosen);
     if (base.has(key)) base.delete(key); else base.add(key);

@@ -193,13 +193,18 @@ export async function createPortal(options:{db:AppDatabase;dataDir:string;root:s
       const cf=request.headers["cf-connecting-ip"];
       const ip=!local && typeof cf==="string"?cf:request.ip;
       limit(`all:${ip}`, local ? 3000 : 600);
+      const pathOnly = request.url.split("?")[0];
       if(!["GET","HEAD"].includes(request.method)) {
         if(request.headers["x-emoji-request"]!=="1") throw fail("طلب غير صالح",403);
         const expected=local?`http://${request.headers.host}`:configured.origin;
         if(request.headers.origin!==expected) throw fail("مصدر الطلب غير مسموح",403);
-        limit(`write:${ip}`, local ? 120 : 60);
+        const isReportRead = pathOnly === "/api/reports/item-performance" || pathOnly === "/api/reports/item-ledger";
+        if (isReportRead) {
+          limit(`reports:${ip}`, local ? 600 : 240);
+        } else {
+          limit(`write:${ip}`, local ? 120 : 60);
+        }
       }
-      const pathOnly = request.url.split("?")[0];
       if(pathOnly==="/api/login" || pathOnly==="/api/reports/login") limit(`login:${ip}`, local ? 60 : 30, local ? 60000 : 120000);
       if(request.url.startsWith("/api/products") || request.url.startsWith("/api/suggestions")) limit(`search:${ip}`, local ? 1200 : 300);
     }
@@ -287,6 +292,115 @@ export async function createPortal(options:{db:AppDatabase;dataDir:string;root:s
     }
     reply.clearCookie(reportCookieName, { path: "/" });
     return { ok: true };
+  });
+
+  const savedPresetSchema = z.object({
+    id: z.string().min(1).max(80),
+    name: z.string().trim().min(1).max(80),
+    periodMode: z.enum(["today", "week", "month", "custom"]),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    through: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    items: z.object({
+      mode: z.enum(["all", "selected"]),
+      includeIds: z.array(z.string().min(1).max(120)).max(2000),
+      excludeIds: z.array(z.string().min(1).max(120)).max(2000),
+    }),
+    branches: z.object({
+      mode: z.enum(["all", "selected"]),
+      ids: z.array(z.string().min(1).max(80)).max(500),
+    }),
+    stores: z.object({
+      mode: z.enum(["all", "selected"]),
+      ids: z.array(z.string().min(1).max(120)).max(1000),
+    }),
+    groupBy: z.enum(["type", "section", "classification", "size", "model"]).nullable().default(null),
+    groupByBranch: z.boolean().default(false),
+    createdBy: z.string().max(120).optional(),
+    createdAt: z.string().max(64).optional(),
+  });
+
+  function listCompanySavedPresets(companyId: string): z.infer<typeof savedPresetSchema>[] {
+    const rows = db
+      .prepare(
+        `SELECT id, name, payload, created_by, created_at
+         FROM report_filter_presets
+         WHERE company_id=?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 50`,
+      )
+      .all(companyId) as Array<{
+      id: string;
+      name: string;
+      payload: string;
+      created_by: string | null;
+      created_at: string;
+    }>;
+    const presets: z.infer<typeof savedPresetSchema>[] = [];
+    for (const row of rows) {
+      try {
+        const parsedPayload = JSON.parse(row.payload) as Record<string, unknown>;
+        const parsed = savedPresetSchema.safeParse({
+          ...parsedPayload,
+          id: row.id,
+          name: row.name,
+          createdBy: row.created_by ?? undefined,
+          createdAt: row.created_at,
+        });
+        if (parsed.success) presets.push(parsed.data);
+      } catch {
+        // Ignore malformed preset rows
+      }
+    }
+    return presets;
+  }
+
+  app.get("/api/reports/presets", async (request) => {
+    const ctx = reportContext();
+    const current = reportUser(request, ctx);
+    if (!current) throw fail("سجّل الدخول أولًا", 401);
+    return { presets: listCompanySavedPresets(ctx.company_id) };
+  });
+
+  app.post("/api/reports/presets", async (request) => {
+    const ctx = reportContext();
+    const current = reportUser(request, ctx);
+    if (!current) throw fail("سجّل الدخول أولًا", 401);
+    const preset = savedPresetSchema.parse(request.body);
+    const now = new Date().toISOString();
+    const createdBy = current.displayName || current.username;
+    const countRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM report_filter_presets WHERE company_id=? AND id<>?")
+      .get(ctx.company_id, preset.id) as { cnt: number };
+    if (countRow.cnt >= 50) {
+      throw fail("وصلت للحد الأقصى للفلاتر المحفوظة (50)؛ احذف فلترًا قديمًا أولًا.", 409);
+    }
+    const payload = JSON.stringify({
+      periodMode: preset.periodMode,
+      ...(preset.periodMode === "custom" ? { from: preset.from, through: preset.through } : {}),
+      items: preset.items,
+      branches: preset.branches,
+      stores: preset.stores,
+      groupBy: preset.groupBy,
+      groupByBranch: preset.groupByBranch,
+    });
+    db.prepare(
+      `INSERT INTO report_filter_presets(id, company_id, name, payload, created_by, created_at, updated_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name=excluded.name,
+         payload=excluded.payload,
+         updated_at=excluded.updated_at`,
+    ).run(preset.id, ctx.company_id, preset.name, payload, createdBy, preset.createdAt || now, now);
+    return { presets: listCompanySavedPresets(ctx.company_id) };
+  });
+
+  app.delete("/api/reports/presets/:id", async (request) => {
+    const ctx = reportContext();
+    const current = reportUser(request, ctx);
+    if (!current) throw fail("سجّل الدخول أولًا", 401);
+    const { id } = z.object({ id: z.string().min(1).max(80) }).parse(request.params);
+    db.prepare("DELETE FROM report_filter_presets WHERE id=? AND company_id=?").run(id, ctx.company_id);
+    return { presets: listCompanySavedPresets(ctx.company_id) };
   });
   app.get("/api/reports/products/:productId", async (request) => {
     const ctx = reportContext();

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { normalizeSearch } from "../catalog-filter/model";
 export type SelectOption = { id: string; label: string; description?: string; badge?: string };
 export function Autocomplete({ label, labelAction, placeholder = "اكتب للبحث أو اختر من القائمة", options, value, onChange, disabled, searchIcon = false, searchDescriptions = false }: {
@@ -7,13 +7,21 @@ export function Autocomplete({ label, labelAction, placeholder = "اكتب لل�
 }) {
   const id = useId(), root = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false), [query, setQuery] = useState(""), [active, setActive] = useState(0);
-  const selected = options.find(o => o.id === value);
-  const matches = options.filter(o => normalizeSearch(`${o.label} ${searchDescriptions ? o.description ?? "" : ""}`).includes(normalizeSearch(query)));
+  const selected = useMemo(() => options.find(o => o.id === value), [options, value]);
+  const indexedOptions = useMemo(
+    () => options.map(o => ({ option: o, haystack: normalizeSearch(`${o.label} ${searchDescriptions ? o.description ?? "" : ""}`) })),
+    [options, searchDescriptions],
+  );
+  const normQuery = normalizeSearch(query);
+  const matches = useMemo(
+    () => (normQuery ? indexedOptions.filter(x => x.haystack.includes(normQuery)).map(x => x.option) : options),
+    [indexedOptions, normQuery, options],
+  );
   const visible = matches.slice(0, 40);
   useEffect(() => { const outside = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); }; document.addEventListener("pointerdown", outside); return () => document.removeEventListener("pointerdown", outside); }, []);
   useEffect(() => { setActive(0); }, [query]);
   useEffect(() => { if (open) document.getElementById(`${id}-option-${active}`)?.scrollIntoView({ block: "nearest" }); }, [active, open, id]);
-  const choose = (next: string) => { onChange(next); input.current?.focus(); setOpen(false); setQuery(""); };
+  const choose = (next: string) => { onChange(next); input.current?.blur(); setOpen(false); setQuery(""); };
   return <div className={`rf-autocomplete ${open ? "is-open" : ""}`} ref={root}>
     <div className="rf-field-header"><label htmlFor={id}>{label}</label>{labelAction}</div>
     <div className="rf-select-control">
@@ -28,7 +36,7 @@ export function Autocomplete({ label, labelAction, placeholder = "اكتب لل�
           if (e.key === "Enter") { e.preventDefault(); if (open && visible[active]) choose(visible[active].id); else setOpen(true); }
         }} />
       {value && <button type="button" className="rf-icon-button rf-clear" aria-label={`مسح ${label}`} onClick={() => { onChange(null); setQuery(""); setOpen(false); }}>×</button>}
-      <button type="button" className="rf-dropdown-toggle" disabled={disabled} aria-label={`فتح قائمة ${label}`} onClick={() => { if (open) setOpen(false); else input.current?.focus(); }}>▾</button>
+      <button type="button" className="rf-dropdown-toggle" disabled={disabled} aria-label={`فتح قائمة ${label}`} onClick={() => { if (open) setOpen(false); else { setQuery(""); setActive(0); setOpen(true); } }}>▾</button>
     </div>
     {open && !disabled && <div className="rf-select-menu">
       <div className="rf-menu-caption">{query ? `${matches.length} نتيجة مطابقة` : "اختر من القائمة أو اكتب للبحث"}</div>

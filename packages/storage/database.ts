@@ -181,6 +181,16 @@ export function openDatabase(filename: string) {
       created_at TEXT NOT NULL,
       expires_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS report_filter_presets(
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS report_filter_presets_company ON report_filter_presets(company_id, created_at DESC);
     INSERT OR IGNORE INTO schema_migrations VALUES(5,datetime('now'));
   `);
   })();

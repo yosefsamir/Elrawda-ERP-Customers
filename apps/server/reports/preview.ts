@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import staticFiles from "@fastify/static";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -10,6 +10,7 @@ import {
   type InventorySnapshot,
 } from "../../../packages/erp/inventory-performance.js";
 import {
+  closeReportSqlPools,
   loadInventoryFromSql,
   loadReportCatalogFromSql,
   readReportSqlConfig,
@@ -92,8 +93,75 @@ export async function registerReportsPreview(
   const directory = resolve(root, "dist/reports");
   if (!existsSync(resolve(directory, "index.html"))) return;
 
-  let cachedInventory: { key: string; mtimeMs: number; expiresAt: number; snapshot: InventorySnapshot } | null = null;
+  let cachedInventory: {
+    key: string;
+    baseline: string;
+    untilExclusive: string;
+    mtimeMs: number;
+    expiresAt: number;
+    snapshot: InventorySnapshot;
+  } | null = null;
   let cachedCatalog: { key: string; expiresAt: number; payload: z.infer<typeof catalogSchema> } | null = null;
+
+  type InFlightEntry<T> = {
+    promise: Promise<T>;
+    controller: AbortController;
+    waiters: number;
+  };
+  const inFlightInventory = new Map<string, InFlightEntry<InventorySnapshot>>();
+  const inFlightCatalog = new Map<string, InFlightEntry<z.infer<typeof catalogSchema>>>();
+
+  app.addHook("onClose", async () => {
+    for (const entry of inFlightInventory.values()) entry.controller.abort();
+    for (const entry of inFlightCatalog.values()) entry.controller.abort();
+    inFlightInventory.clear();
+    inFlightCatalog.clear();
+    await closeReportSqlPools();
+  });
+
+  function attachRequestAbort(reply: FastifyReply, onDisconnect: () => void): () => void {
+    const raw = reply.raw;
+    const handler = () => {
+      if (!raw.writableEnded) onDisconnect();
+    };
+    raw.once("close", handler);
+    return () => {
+      raw.off("close", handler);
+    };
+  }
+
+  function joinInFlight<T>(
+    map: Map<string, InFlightEntry<T>>,
+    key: string,
+    reply: FastifyReply,
+    factory: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    let entry = map.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const promise = factory(controller.signal).finally(() => {
+        if (map.get(key) === entry) map.delete(key);
+      });
+      entry = { promise, controller, waiters: 0 };
+      map.set(key, entry);
+    }
+    entry.waiters += 1;
+    let released = false;
+    const release = (aborted: boolean) => {
+      if (released) return;
+      released = true;
+      entry!.waiters = Math.max(0, entry!.waiters - 1);
+      if (aborted && entry!.waiters === 0) {
+        entry!.controller.abort();
+        if (map.get(key) === entry) map.delete(key);
+      }
+    };
+    const detach = attachRequestAbort(reply, () => release(true));
+    return entry.promise.finally(() => {
+      detach();
+      release(false);
+    });
+  }
 
   function checkRouteAccess(request: FastifyRequest): { statusCode: number; error: string } | null {
     if (options?.authorize) {
@@ -118,18 +186,48 @@ export async function registerReportsPreview(
     return null;
   }
 
-  async function resolveInventorySnapshot(toDate: string, request: FastifyRequest): Promise<InventorySnapshot> {
+  async function resolveInventorySnapshot(
+    toDate: string,
+    baselineDate: string,
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<InventorySnapshot> {
     const sqlEntry = await getActiveSqlConfig(request);
     if (sqlEntry) {
       const untilExclusive = addOneDay(toDate);
-      const cacheKey = `${sqlEntry.key}|${untilExclusive}`;
       const now = Date.now();
-      if (cachedInventory && cachedInventory.key === cacheKey && cachedInventory.expiresAt > now) {
+      // Reuse any fresh snapshot whose coverage extends at least through the requested end date
+      if (
+        cachedInventory &&
+        cachedInventory.key === sqlEntry.key &&
+        cachedInventory.baseline === baselineDate &&
+        cachedInventory.untilExclusive >= untilExclusive &&
+        cachedInventory.expiresAt > now
+      ) {
         return cachedInventory.snapshot;
       }
-      const snapshot = await loadInventoryFromSql(sqlEntry.config, root, untilExclusive);
-      cachedInventory = { key: cacheKey, mtimeMs: 0, expiresAt: now + 5 * 60_000, snapshot };
-      return snapshot;
+      const inFlightKey = `${sqlEntry.key}|${baselineDate}|${untilExclusive}`;
+      return joinInFlight(inFlightInventory, inFlightKey, reply, async signal => {
+        const snapshot = await loadInventoryFromSql(sqlEntry.config, root, untilExclusive, baselineDate, signal);
+        const expiresAt = Date.now() + 5 * 60_000;
+        if (
+          !cachedInventory ||
+          cachedInventory.key !== sqlEntry.key ||
+          cachedInventory.baseline !== baselineDate ||
+          cachedInventory.untilExclusive <= untilExclusive ||
+          cachedInventory.expiresAt <= Date.now()
+        ) {
+          cachedInventory = {
+            key: sqlEntry.key,
+            baseline: baselineDate,
+            untilExclusive,
+            mtimeMs: 0,
+            expiresAt,
+            snapshot,
+          };
+        }
+        return snapshot;
+      });
     }
     if (!inventoryFile) {
       throw Object.assign(new Error("ERP inventory source is not configured"), { statusCode: 503 });
@@ -140,7 +238,14 @@ export async function registerReportsPreview(
     }
     const content = await readFile(inventoryFile, "utf8");
     const snapshot = JSON.parse(content) as InventorySnapshot;
-    cachedInventory = { key: inventoryFile, mtimeMs: info.mtimeMs, expiresAt: Number.MAX_SAFE_INTEGER, snapshot };
+    cachedInventory = {
+      key: inventoryFile,
+      baseline: baselineDate,
+      untilExclusive: "9999-12-31",
+      mtimeMs: info.mtimeMs,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      snapshot,
+    };
     return snapshot;
   }
 
@@ -157,11 +262,15 @@ export async function registerReportsPreview(
           if (cachedCatalog && cachedCatalog.key === sqlEntry.key && cachedCatalog.expiresAt > now) {
             return reply.send(cachedCatalog.payload);
           }
-          const payload = catalogSchema.parse(await loadReportCatalogFromSql(sqlEntry.config));
-          cachedCatalog = { key: sqlEntry.key, expiresAt: now + 15 * 60_000, payload };
+          const payload = await joinInFlight(inFlightCatalog, sqlEntry.key, reply, async signal => {
+            const fresh = catalogSchema.parse(await loadReportCatalogFromSql(sqlEntry.config, signal));
+            cachedCatalog = { key: sqlEntry.key, expiresAt: Date.now() + 15 * 60_000, payload: fresh };
+            return fresh;
+          });
           return reply.send(payload);
         }
-      } catch {
+      } catch (err) {
+        request.log.error(err, "Failed to load report catalog from SQL");
         return reply.code(503).send({ error: "ERP SQL filter source is unavailable" });
       }
 
@@ -187,7 +296,12 @@ export async function registerReportsPreview(
 
       let snapshot: InventorySnapshot;
       try {
-        snapshot = await resolveInventorySnapshot(parsedBody.data.to, request);
+        snapshot = await resolveInventorySnapshot(
+          parsedBody.data.to,
+          parsedBody.data.baseline ?? "2026-08-01",
+          request,
+          reply,
+        );
       } catch (err) {
         const message = err instanceof Error && err.message.includes("not configured")
           ? err.message
@@ -216,7 +330,12 @@ export async function registerReportsPreview(
 
       let snapshot: InventorySnapshot;
       try {
-        snapshot = await resolveInventorySnapshot(parsedBody.data.to, request);
+        snapshot = await resolveInventorySnapshot(
+          parsedBody.data.to,
+          parsedBody.data.baseline ?? "2026-08-01",
+          request,
+          reply,
+        );
       } catch (err) {
         request.log.error(err, "Failed to load inventory snapshot for ledger");
         return reply.code(503).send({ error: "ERP inventory source is unavailable" });

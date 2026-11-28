@@ -38,6 +38,134 @@ export function ancestors(index: CatalogIndex, id: string): CatalogNode[] {
 export const isWithin = (index: CatalogIndex, child: string, parent: string) => ancestors(index, child).some(n => n.id === parent);
 export const nodePath = (index: CatalogIndex, id: string) => ancestors(index, id).map(n => n.label).join(" / ");
 export const normalizeSearch = (text: string) => text.normalize("NFKC").replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآ]/g, "ا").toLocaleLowerCase("ar").trim();
+export type BarcodeMatchResult = {
+  cleanCode: string;
+  matchedIds: string[];
+  matchKind: "product" | "model" | "model-partial";
+  displayLabel: string;
+};
+export function cleanScannedBarcode(raw: string): string {
+  return raw.trim().replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "");
+}
+export function resolveBarcodeInCatalog(index: CatalogIndex, raw: string): BarcodeMatchResult | null {
+  const cleanCode = cleanScannedBarcode(raw);
+  if (!cleanCode) return null;
+
+  const numeric = /^[0-9]{1,18}$/.test(cleanCode) ? cleanCode.replace(/^0+(?=\d)/, "") : null;
+  const cleanLower = cleanCode.replace(/\s+/g, " ").toLowerCase();
+  const cleanCompact = cleanCode.replace(/\s+/g, "").toLowerCase();
+
+  const formatNodeLabel = (node: CatalogNode): string => {
+    const chain = ancestors(index, node.id);
+    const model = chain.find(n => n.level === "model");
+    const size = chain.find(n => n.level === "size");
+    const modelText = model && model.label.trim() !== "*" ? model.label.trim() : "";
+    const sizeText = size?.label.trim() ?? "";
+    if (modelText && sizeText) return `${modelText} — ${sizeText}`;
+    if (sizeText) return `${sizeText} (${node.code ?? node.label})`;
+    return modelText || node.label;
+  };
+
+  // 1. Exact numeric product ID (d.iddet) — fastest and highest priority, strips leading zeros
+  if (numeric) {
+    const direct = index.byId.get(`product:${numeric}`);
+    if (direct) {
+      return { cleanCode: numeric, matchedIds: [direct.id], matchKind: "product", displayLabel: formatNodeLabel(direct) };
+    }
+    const productMatches: CatalogNode[] = [];
+    for (const node of index.byId.values()) {
+      if (node.level !== "product") continue;
+      const codeNorm = (node.code ?? node.id.replace(/^product:/, "")).trim().replace(/^0+(?=\d)/, "");
+      const labelNorm = node.label.trim().replace(/^0+(?=\d)/, "");
+      if (codeNorm === numeric || labelNorm === numeric) {
+        productMatches.push(node);
+      }
+    }
+    if (productMatches.length > 0) {
+      return {
+        cleanCode: numeric,
+        matchedIds: productMatches.map(n => n.id),
+        matchKind: "product",
+        displayLabel: productMatches.length === 1 ? formatNodeLabel(productMatches[0]) : `${numeric} (${productMatches.length} أصناف)`,
+      };
+    }
+  }
+
+  // 2. Exact model code match (f.ffarz), ignoring placeholder "*"
+  const exactModels: CatalogNode[] = [];
+  const compactModels: CatalogNode[] = [];
+  for (const node of index.byId.values()) {
+    if (node.level !== "model") continue;
+    const rawLabel = node.label.trim();
+    if (!rawLabel || rawLabel === "*") continue;
+    const normLabel = rawLabel.replace(/\s+/g, " ").toLowerCase();
+    if (normLabel === cleanLower) {
+      exactModels.push(node);
+    } else if (rawLabel.replace(/\s+/g, "").toLowerCase() === cleanCompact) {
+      compactModels.push(node);
+    }
+  }
+  const chosenExactModels = exactModels.length > 0 ? exactModels : compactModels;
+  if (chosenExactModels.length > 0) {
+    return {
+      cleanCode,
+      matchedIds: chosenExactModels.map(n => n.id),
+      matchKind: "model",
+      displayLabel:
+        chosenExactModels.length === 1
+          ? formatNodeLabel(chosenExactModels[0])
+          : `${chosenExactModels[0].label.trim()} (${chosenExactModels.length} أصناف)`,
+    };
+  }
+
+  // 3. Exact non-numeric product code/label match
+  const rawProductMatches: CatalogNode[] = [];
+  for (const node of index.byId.values()) {
+    if (node.level !== "product") continue;
+    const codeLower = (node.code ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    const labelLower = node.label.trim().replace(/\s+/g, " ").toLowerCase();
+    if (codeLower === cleanLower || labelLower === cleanLower) {
+      rawProductMatches.push(node);
+    }
+  }
+  if (rawProductMatches.length > 0) {
+    return {
+      cleanCode,
+      matchedIds: rawProductMatches.map(n => n.id),
+      matchKind: "product",
+      displayLabel:
+        rawProductMatches.length === 1
+          ? formatNodeLabel(rawProductMatches[0])
+          : `${cleanCode} (${rawProductMatches.length} أصناف)`,
+    };
+  }
+
+  // 4. Partial model code match (when barcode contains a prefix/substring of model code >= 3 chars)
+  if (cleanCompact.length >= 3) {
+    const partialModels: CatalogNode[] = [];
+    for (const node of index.byId.values()) {
+      if (node.level !== "model") continue;
+      const rawLabel = node.label.trim();
+      if (!rawLabel || rawLabel === "*") continue;
+      if (rawLabel.replace(/\s+/g, "").toLowerCase().includes(cleanCompact)) {
+        partialModels.push(node);
+      }
+    }
+    if (partialModels.length > 0) {
+      return {
+        cleanCode,
+        matchedIds: partialModels.map(n => n.id),
+        matchKind: "model-partial",
+        displayLabel:
+          partialModels.length === 1
+            ? formatNodeLabel(partialModels[0])
+            : `${cleanCode} (${partialModels.length} موديلات)`,
+      };
+    }
+  }
+
+  return null;
+}
 export function selectedLeaves(index: CatalogIndex, selection: CatalogSelection): CatalogNode[] {
   const isImplicitAll = selection.mode === "all" || (selection.includeIds.length === 0 && selection.excludeIds.length === 0);
   return index.leaves.filter(n =>
